@@ -7,6 +7,7 @@ import {
 } from "../domain/assets.js";
 import { formatLocalDate, isFutureTask, isOverdueTask } from "../domain/recurrence.js";
 import { compressImageToJpeg } from "../storage/imagePipeline.js";
+import { attachPointerReorder } from "./pointerReorder.js";
 
 const LOOKAHEAD_OPTIONS = [
   { value: 0, label: "当日" },
@@ -26,72 +27,6 @@ function formatShortMonthDay(dateStr) {
     return dateStr;
   }
   return `${parts[1]}/${parts[2]}`;
-}
-
-/**
- * Bind handle-only drag-and-drop reorder to prevent accidental mobile scroll drags.
- * @param {HTMLElement} itemEl
- * @param {HTMLElement} handleEl
- * @param {string} scopeKey
- * @param {number} index
- * @param {{ getDrag: () => { scopeKey: string, index: number } | null, setDrag: (v: { scopeKey: string, index: number } | null) => void, onReorder: (from: number, to: number) => void }} dragCtx
- */
-function attachScopedHandleDrag(itemEl, handleEl, scopeKey, index, dragCtx) {
-  itemEl.draggable = false;
-
-  handleEl.addEventListener("pointerdown", () => {
-    itemEl.draggable = true;
-  });
-
-  const resetDraggable = () => {
-    itemEl.draggable = false;
-  };
-  handleEl.addEventListener("pointerup", resetDraggable);
-  handleEl.addEventListener("pointercancel", resetDraggable);
-
-  itemEl.addEventListener("dragstart", (event) => {
-    event.stopPropagation();
-    dragCtx.setDrag({ scopeKey, index });
-    itemEl.classList.add("is-dragging");
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", `${scopeKey}:${index}`);
-    }
-  });
-
-  itemEl.addEventListener("dragover", (event) => {
-    const active = dragCtx.getDrag();
-    if (!active || active.scopeKey !== scopeKey) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    itemEl.classList.add("is-drag-over");
-  });
-
-  itemEl.addEventListener("dragleave", () => {
-    itemEl.classList.remove("is-drag-over");
-  });
-
-  itemEl.addEventListener("drop", (event) => {
-    const active = dragCtx.getDrag();
-    if (!active || active.scopeKey !== scopeKey) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    itemEl.classList.remove("is-drag-over");
-    dragCtx.setDrag(null);
-    if (active.index !== index) {
-      dragCtx.onReorder(active.index, index);
-    }
-  });
-
-  itemEl.addEventListener("dragend", () => {
-    itemEl.draggable = false;
-    itemEl.classList.remove("is-dragging");
-    dragCtx.setDrag(null);
-  });
 }
 
 /**
@@ -175,8 +110,6 @@ export function initTaskList({
   let attachTarget = null;
   /** @type {{ groupId: string, sectionIndex: number, taskIndex: number, imageIndex: number } | null} */
   let previewTarget = null;
-  /** @type {{ scopeKey: string, index: number } | null} */
-  let activeDrag = null;
   /** @type {Set<string>} */
   const openSubtaskForms = new Set();
   /** @type {Set<string>} */
@@ -214,7 +147,23 @@ export function initTaskList({
       if (!state.selectedGroupId) {
         return;
       }
+      const completedCount = (state.selectedDocument?.sections ?? []).reduce(
+        (sum, section) => sum + section.tasks.filter((task) => task.completed).length,
+        0,
+      );
+      if (completedCount === 0) {
+        return;
+      }
       const groupId = state.selectedGroupId;
+      const groupName = state.selectedGroup?.name ?? groupId;
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm(
+          `グループ「${groupName}」の完了済みタスク ${completedCount} 件をアーカイブへ移動しますか？\n（この一覧から外れ、archive/ へ追記されます）`,
+        )
+      ) {
+        return;
+      }
       void runSafe(async () => {
         const result = await store.archiveCompletedTasks(groupId, new Date().getFullYear());
         if (result.archivedCount > 0) {
@@ -494,16 +443,6 @@ export function initTaskList({
     const containerEl = doc.createElement("div");
     containerEl.className = "subtask-area";
 
-    const subtaskDragCtx = {
-      getDrag: () => activeDrag,
-      setDrag: (v) => {
-        activeDrag = v;
-      },
-      onReorder: (from, to) => {
-        void runSafe(() => store.reorderSubtask(groupId, sectionIndex, taskIndex, from, to));
-      },
-    };
-
     if (task.subtasks.length > 0) {
       const listEl = doc.createElement("ul");
       listEl.className = "subtask-list";
@@ -520,7 +459,15 @@ export function initTaskList({
         handleEl.textContent = "≡";
         handleEl.title = "ドラッグして並び替え";
         handleEl.setAttribute("aria-hidden", "true");
-        attachScopedHandleDrag(itemEl, handleEl, `sub:${taskKey}`, subtaskIndex, subtaskDragCtx);
+        attachPointerReorder({
+          itemEl,
+          handleEl,
+          scopeKey: `sub:${taskKey}`,
+          fromIndex: subtaskIndex,
+          onReorder: (from, to) => {
+            void runSafe(() => store.reorderSubtask(groupId, sectionIndex, taskIndex, from, to));
+          },
+        });
 
         const checkboxEl = doc.createElement("input");
         checkboxEl.type = "checkbox";
@@ -746,7 +693,6 @@ export function initTaskList({
     today,
     allGroups,
     dragScopeKey,
-    taskDragCtx,
     generation,
   }) {
     const { task, taskIndex } = entry;
@@ -771,7 +717,22 @@ export function initTaskList({
     handleEl.textContent = "≡";
     handleEl.title = "ドラッグして並び替え";
     handleEl.setAttribute("aria-hidden", "true");
-    attachScopedHandleDrag(cardEl, handleEl, dragScopeKey, taskIndex, taskDragCtx);
+    attachPointerReorder({
+      itemEl: cardEl,
+      handleEl,
+      scopeKey: dragScopeKey,
+      fromIndex: displayIndex,
+      onReorder: (fromDisplay, toDisplay) => {
+        const fromEntry = entries[fromDisplay];
+        const toEntry = entries[toDisplay];
+        if (!fromEntry || !toEntry || fromEntry.taskIndex === toEntry.taskIndex) {
+          return;
+        }
+        void runSafe(() =>
+          store.reorderTask(selectedGroup.id, sectionIndex, fromEntry.taskIndex, toEntry.taskIndex),
+        );
+      },
+    });
 
     const checkboxEl = doc.createElement("input");
     checkboxEl.type = "checkbox";
@@ -1034,16 +995,6 @@ export function initTaskList({
     const futureEntries = [];
 
     documentModel.sections.forEach((section, sectionIndex) => {
-      const taskDragCtx = {
-        getDrag: () => activeDrag,
-        setDrag: (v) => {
-          activeDrag = v;
-        },
-        onReorder: (from, to) => {
-          void runSafe(() => store.reorderTask(selectedGroup.id, sectionIndex, from, to));
-        },
-      };
-
       const visibleEntries = [];
       section.tasks.forEach((task, taskIndex) => {
         if (section.type === "main" && isFutureTask(task, today, state.lookaheadDays)) {
@@ -1118,7 +1069,6 @@ export function initTaskList({
                 today,
                 allGroups: state.groups,
                 dragScopeKey: `task:${selectedGroup.id}:${sectionIndex}:active`,
-                taskDragCtx,
                 generation,
               }),
             );
@@ -1143,7 +1093,6 @@ export function initTaskList({
               today,
               allGroups: state.groups,
               dragScopeKey: `task:${selectedGroup.id}:${sectionIndex}:active`,
-              taskDragCtx,
               generation,
             }),
           );
@@ -1186,15 +1135,6 @@ export function initTaskList({
       futureBodyEl.className = "future-details-body";
 
       const mainSectionIndex = futureEntries[0].sectionIndex;
-      const futureDragCtx = {
-        getDrag: () => activeDrag,
-        setDrag: (v) => {
-          activeDrag = v;
-        },
-        onReorder: (from, to) => {
-          void runSafe(() => store.reorderTask(selectedGroup.id, mainSectionIndex, from, to));
-        },
-      };
 
       futureEntries.forEach((entry, displayIndex) => {
         futureBodyEl.appendChild(
@@ -1207,7 +1147,6 @@ export function initTaskList({
             today,
             allGroups: state.groups,
             dragScopeKey: `task:${selectedGroup.id}:${mainSectionIndex}:future`,
-            taskDragCtx: futureDragCtx,
             generation,
           }),
         );

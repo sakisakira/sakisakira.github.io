@@ -1,64 +1,7 @@
 // Group sidebar and group management modal controller.
 
 import { buildTaskFilePath, formatGroupId } from "../domain/groups.js";
-
-/**
- * Bind drag-and-drop reorder limited strictly to the drag handle element.
- * @param {HTMLElement} rowEl
- * @param {HTMLElement} handleEl
- * @param {number} index
- * @param {{ getDragIndex: () => number | null, setDragIndex: (idx: number | null) => void, onReorder: (from: number, to: number) => void }} dragCtx
- */
-function attachHandleDrag(rowEl, handleEl, index, dragCtx) {
-  rowEl.draggable = false;
-
-  handleEl.addEventListener("pointerdown", () => {
-    rowEl.draggable = true;
-  });
-
-  const resetDraggable = () => {
-    rowEl.draggable = false;
-  };
-  handleEl.addEventListener("pointerup", resetDraggable);
-  handleEl.addEventListener("pointercancel", resetDraggable);
-
-  rowEl.addEventListener("dragstart", (event) => {
-    dragCtx.setDragIndex(index);
-    rowEl.classList.add("is-dragging");
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", String(index));
-    }
-  });
-
-  rowEl.addEventListener("dragover", (event) => {
-    if (dragCtx.getDragIndex() === null) {
-      return;
-    }
-    event.preventDefault();
-    rowEl.classList.add("is-drag-over");
-  });
-
-  rowEl.addEventListener("dragleave", () => {
-    rowEl.classList.remove("is-drag-over");
-  });
-
-  rowEl.addEventListener("drop", (event) => {
-    event.preventDefault();
-    rowEl.classList.remove("is-drag-over");
-    const fromIndex = dragCtx.getDragIndex();
-    dragCtx.setDragIndex(null);
-    if (fromIndex !== null && fromIndex !== index) {
-      dragCtx.onReorder(fromIndex, index);
-    }
-  });
-
-  rowEl.addEventListener("dragend", () => {
-    rowEl.draggable = false;
-    rowEl.classList.remove("is-dragging");
-    dragCtx.setDragIndex(null);
-  });
-}
+import { attachPointerReorder } from "./pointerReorder.js";
 
 /**
  * Initialize the group sidebar UI and group create/rename dialog.
@@ -91,8 +34,6 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
 
   /** @type {{ mode: "create" | "rename", groupId: string | null }} */
   let dialogMode = { mode: "create", groupId: null };
-  /** @type {number | null} */
-  let draggingGroupIndex = null;
 
   const runSafe = async (fn) => {
     try {
@@ -202,16 +143,6 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
     const fragment = doc.createDocumentFragment();
     const totalGroups = state.groups.length;
 
-    const dragCtx = {
-      getDragIndex: () => draggingGroupIndex,
-      setDragIndex: (idx) => {
-        draggingGroupIndex = idx;
-      },
-      onReorder: (from, to) => {
-        void runSafe(() => store.reorderGroup(from, to));
-      },
-    };
-
     state.groups.forEach((group, index) => {
       const rowEl = doc.createElement("div");
       rowEl.className = "group-item";
@@ -228,7 +159,15 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
       handleEl.title = "ドラッグして並び替え";
       handleEl.setAttribute("aria-hidden", "true");
 
-      attachHandleDrag(rowEl, handleEl, index, dragCtx);
+      attachPointerReorder({
+        itemEl: rowEl,
+        handleEl,
+        scopeKey: "groups",
+        fromIndex: index,
+        onReorder: (from, to) => {
+          void runSafe(() => store.reorderGroup(from, to));
+        },
+      });
 
       const selectBtn = doc.createElement("button");
       selectBtn.type = "button";

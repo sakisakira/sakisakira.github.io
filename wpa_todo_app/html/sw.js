@@ -4,7 +4,7 @@
 // - Strict pass-through for GitHub API (cross-origin), non-GET requests, and out-of-scope URLs
 // - Safe update handover via SKIP_WAITING message
 
-const CACHE_VERSION = "1.1.0";
+const CACHE_VERSION = "1.2.0";
 const CACHE_PREFIX = "wpa-todo-app-v";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
@@ -35,6 +35,7 @@ const PRECACHE_ASSETS = [
   "./js/sync/syncScheduler.js",
   "./js/ui/fallbackModal.js",
   "./js/ui/groupSidebar.js",
+  "./js/ui/pointerReorder.js",
   "./js/ui/qrHandoverModal.js",
   "./js/ui/settingsModal.js",
   "./js/ui/taskList.js",
