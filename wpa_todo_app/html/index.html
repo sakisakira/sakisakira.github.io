@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' blob: data:; media-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self';"
+  >
+  <meta name="theme-color" content="#2563eb">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ToDo">
+  <title>ToDo App</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
+  <link rel="stylesheet" href="./css/reset.css">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <div id="app-shell" class="app-shell mobile-view-tasks">
+    <header class="app-header">
+      <div class="header-left">
+        <button
+          id="menu-toggle-btn"
+          class="text-btn mobile-only back-btn"
+          type="button"
+          aria-label="グループ一覧に戻る"
+        >← グループ</button>
+        <h1 class="app-title">ToDo</h1>
+      </div>
+      <div class="header-right">
+        <button
+          id="sync-status-badge"
+          class="status-badge status-offline"
+          type="button"
+          aria-live="polite"
+        >⚫ オフライン</button>
+        <button
+          id="sync-reload-btn"
+          class="icon-btn"
+          type="button"
+          aria-label="手動同期"
+        >↻</button>
+        <button
+          id="settings-btn"
+          class="icon-btn"
+          type="button"
+          aria-label="設定"
+        >⚙</button>
+      </div>
+    </header>
+
+    <div id="alert-banner-region" class="banner-region" hidden aria-live="polite"></div>
+
+    <div class="app-body">
+      <aside id="group-sidebar" class="sidebar" aria-label="タスクグループ">
+        <div class="sidebar-header">
+          <span class="sidebar-heading">グループ</span>
+          <button
+            id="add-group-btn"
+            class="text-btn"
+            type="button"
+          >+ 追加</button>
+        </div>
+        <nav id="group-list" class="group-list" aria-label="グループ一覧"></nav>
+      </aside>
+
+      <main class="main-content">
+        <section class="group-header">
+          <div class="group-header-title">
+            <h2 id="current-group-name" class="group-name">インボックス</h2>
+            <span id="current-group-id" class="group-id-badge">ID: ---</span>
+            <span id="current-group-conflict-badge" class="conflict-badge" hidden>⚠️ コンフリクト発生中</span>
+          </div>
+          <button
+            id="archive-completed-btn"
+            class="text-btn archive-btn"
+            type="button"
+            hidden
+          >完了済みを整理</button>
+        </section>
+
+        <section id="initial-error-panel" class="initial-error-panel" hidden aria-live="polite">
+          <h3 class="dialog-title">⚠️ リモートデータの読み込みに失敗しました</h3>
+          <p id="initial-error-summary" class="error-summary-text"></p>
+          <pre id="initial-error-detail" class="error-detail-box"></pre>
+          <p class="dialog-description">
+            GitHub 上の <code>groups.json</code> を修正したあと、「修正したので再同期する」を押してください。
+          </p>
+          <div class="initial-error-actions">
+            <a
+              id="initial-error-edit-link"
+              class="text-btn external-link-btn"
+              target="_blank"
+              rel="noopener noreferrer"
+            >GitHub で groups.json を編集 ↗</a>
+            <button id="initial-error-resync-btn" class="text-btn primary-btn" type="button">
+              修正したので再同期する
+            </button>
+            <button id="initial-error-settings-btn" class="text-btn" type="button">同期設定を開く</button>
+          </div>
+        </section>
+
+        <form id="add-task-form" class="add-task-form" aria-label="タスクを追加">
+          <input
+            id="new-task-title"
+            class="text-input task-title-input"
+            type="text"
+            placeholder="新しいタスクを追加..."
+            autocomplete="off"
+            required
+          >
+          <input
+            id="new-task-due"
+            class="text-input task-due-input"
+            type="date"
+            aria-label="期限日"
+          >
+          <button class="text-btn primary-btn" type="submit">追加</button>
+        </form>
+
+        <section id="task-list-region" class="task-list-region" aria-label="タスク一覧"></section>
+        <input
+          id="task-image-input"
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          aria-hidden="true"
+        >
+      </main>
+    </div>
+
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+  </div>
+
+  <dialog id="group-dialog" class="app-dialog">
+    <form id="group-dialog-form" class="dialog-form" method="dialog">
+      <h3 id="group-dialog-title" class="dialog-title">グループ</h3>
+      <label class="form-field">
+        <span class="form-label">グループ名</span>
+        <input id="group-name-input" class="text-input" type="text" required autocomplete="off">
+      </label>
+      <label id="group-slug-field" class="form-field">
+        <span class="form-label">英字スラッグ（任意・ファイル名用）</span>
+        <input
+          id="group-slug-input"
+          class="text-input"
+          type="text"
+          placeholder="例: shopping（未入力なら番号のみ）"
+          autocomplete="off"
+        >
+        <span id="group-id-preview" class="form-hint"></span>
+      </label>
+      <div class="dialog-actions">
+        <button id="group-dialog-cancel" class="text-btn" type="button">キャンセル</button>
+        <button class="text-btn primary-btn" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="task-edit-dialog" class="app-dialog">
+    <form id="task-edit-form" class="dialog-form" method="dialog">
+      <h3 class="dialog-title">タスクを編集</h3>
+      <label class="form-field">
+        <span class="form-label">タスク内容</span>
+        <input id="task-edit-title" class="text-input" type="text" required autocomplete="off">
+      </label>
+      <div class="form-field">
+        <span class="form-label">期限日</span>
+        <div class="inline-row">
+          <input id="task-edit-due" class="text-input" type="date">
+          <button id="task-edit-clear-due" class="text-btn" type="button">クリア</button>
+        </div>
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="task-edit-repeat-type">繰り返し</label>
+        <select id="task-edit-repeat-type" class="text-input">
+          <option value="">なし</option>
+          <option value="daily">毎日 (daily)</option>
+          <option value="weekly">毎週 (weekly)</option>
+          <option value="monthly">毎月 (monthly)</option>
+          <option value="yearly">毎年 (yearly)</option>
+          <option value="after">完了から N 日後 (after-Nd)</option>
+        </select>
+        <div id="task-edit-repeat-days-row" class="inline-row" hidden>
+          <input
+            id="task-edit-repeat-days"
+            class="text-input repeat-days-input"
+            type="number"
+            min="1"
+            step="1"
+            value="30"
+            aria-label="完了後の日数"
+          >
+          <span class="repeat-days-suffix">日後</span>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button id="task-edit-cancel" class="text-btn" type="button">キャンセル</button>
+        <button class="text-btn primary-btn" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="task-move-dialog" class="app-dialog">
+    <form id="task-move-form" class="dialog-form" method="dialog">
+      <h3 class="dialog-title">タスクを別グループへ移動</h3>
+      <p id="task-move-label" class="dialog-description"></p>
+      <label class="form-field">
+        <span class="form-label">移動先グループ</span>
+        <select id="task-move-target" class="text-input"></select>
+      </label>
+      <div class="dialog-actions">
+        <button id="task-move-cancel" class="text-btn" type="button">キャンセル</button>
+        <button class="text-btn primary-btn" type="submit">移動</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="image-preview-dialog" class="app-dialog image-preview-dialog">
+    <div class="dialog-form">
+      <div class="image-preview-header">
+        <h3 id="image-preview-title" class="dialog-title">画像プレビュー</h3>
+        <span id="image-preview-filename" class="form-hint"></span>
+      </div>
+      <div class="image-preview-stage">
+        <img id="image-preview-img" class="image-preview-img" alt="">
+      </div>
+      <div class="dialog-actions">
+        <button id="image-preview-delete" class="text-btn danger-btn" type="button">削除</button>
+        <button id="image-preview-close" class="text-btn primary-btn" type="button">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="settings-dialog" class="app-dialog settings-dialog">
+    <form id="settings-form" class="dialog-form" method="dialog">
+      <h3 class="dialog-title">GitHub 同期設定</h3>
+      <p class="dialog-description">
+        データ保存用 Private リポジトリと Fine-grained PAT（対象リポジトリの Contents: Read and write のみ）を設定します。設定はこの端末のブラウザ内のみに保存されます。
+      </p>
+      <label class="form-field">
+        <span class="form-label">Owner（GitHub ユーザー名 / 組織名）</span>
+        <input id="settings-owner" class="text-input" type="text" placeholder="例: your-username" autocomplete="off" required>
+      </label>
+      <label class="form-field">
+        <span class="form-label">リポジトリ名（Private）</span>
+        <input id="settings-repo" class="text-input" type="text" placeholder="例: my-todo-data" autocomplete="off" required>
+      </label>
+      <label class="form-field">
+        <span class="form-label">ブランチ名</span>
+        <input id="settings-branch" class="text-input" type="text" value="main" placeholder="main" autocomplete="off" required>
+      </label>
+      <div class="form-field">
+        <label class="form-label" for="settings-pat">Fine-grained PAT</label>
+        <div class="inline-row">
+          <input id="settings-pat" class="text-input" type="password" placeholder="github_pat_..." autocomplete="off" required>
+          <button id="settings-pat-toggle" class="text-btn" type="button">表示</button>
+        </div>
+      </div>
+      <label class="form-field">
+        <span class="form-label">PAT 有効期限日（任意・7日前から予告表示）</span>
+        <input id="settings-pat-expires" class="text-input" type="date">
+      </label>
+      <div class="settings-handover-box">
+        <span class="form-label">端末間引き継ぎ（PC ⇄ スマホ PWA）</span>
+        <div class="settings-handover-actions">
+          <button id="settings-qr-export-btn" class="text-btn" type="button">
+            スマホ連携用 QR コードを表示
+          </button>
+          <button id="settings-qr-import-btn" class="text-btn" type="button">
+            QR スキャン / JSON 取り込み
+          </button>
+        </div>
+      </div>
+      <div id="settings-connection-status" class="settings-status" hidden aria-live="polite"></div>
+      <div class="dialog-actions dialog-actions-split">
+        <button id="settings-clear" class="text-btn danger-btn" type="button">設定クリア</button>
+        <div class="inline-row">
+          <button id="settings-close" class="text-btn" type="button">閉じる</button>
+          <button id="settings-save-connect" class="text-btn primary-btn" type="submit">保存して接続確認</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="bootstrap-dialog" class="app-dialog">
+    <div class="dialog-form">
+      <h3 class="dialog-title">リポジトリの初期セットアップ</h3>
+      <p id="bootstrap-dialog-message" class="dialog-description"></p>
+      <div class="dialog-actions">
+        <button id="bootstrap-cancel-btn" class="text-btn" type="button">キャンセル</button>
+        <button id="bootstrap-confirm-btn" class="text-btn primary-btn" type="button">初期化する</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="groups-error-dialog" class="app-dialog fallback-dialog">
+    <div class="dialog-form">
+      <h3 class="dialog-title">🔴 groups.json の形式エラー</h3>
+      <p id="groups-error-summary" class="error-summary-text"></p>
+      <pre id="groups-error-detail" class="error-detail-box"></pre>
+      <p id="groups-error-cache-note" class="dialog-description"></p>
+      <div class="fallback-link-row">
+        <a
+          id="groups-error-edit-link"
+          class="text-btn external-link-btn"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub で groups.json を編集 ↗</a>
+      </div>
+      <div class="dialog-actions">
+        <button id="groups-error-close-btn" class="text-btn" type="button">閉じる</button>
+        <button id="groups-error-resync-btn" class="text-btn primary-btn" type="button">
+          修正したので再同期する
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="qr-export-dialog" class="app-dialog qr-dialog">
+    <div class="dialog-form">
+      <h3 class="dialog-title">スマホ連携用 QR コード</h3>
+      <p id="qr-export-target" class="form-hint"></p>
+      <div class="qr-canvas-wrap">
+        <canvas
+          id="qr-export-canvas"
+          class="qr-canvas"
+          aria-label="設定引き継ぎ用 QR コード"
+        ></canvas>
+      </div>
+      <div class="qr-security-warning">
+        ⚠️ この QR コードには GitHub PAT が含まれています。スクリーンショットの保存や第三者への共有は行わないでください。スマホ側の PWA 設定画面「QR スキャン」から読み取ってください。
+      </div>
+      <div class="dialog-actions dialog-actions-split">
+        <button id="qr-export-copy-btn" class="text-btn" type="button">設定 JSON をコピー</button>
+        <button id="qr-export-close-btn" class="text-btn primary-btn" type="button">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="qr-import-dialog" class="app-dialog qr-dialog">
+    <div class="dialog-form">
+      <h3 class="dialog-title">QR コード / JSON から設定を取り込む</h3>
+      <p class="dialog-description">
+        PC 画面に表示したスマホ連携用 QR コードをアプリ内カメラで読み取ると、設定と PAT が即座にこの端末へ保存されます。
+      </p>
+      <div class="inline-row">
+        <button id="qr-scan-start-btn" class="text-btn primary-btn" type="button">
+          カメラを起動してスキャン
+        </button>
+        <button id="qr-scan-stop-btn" class="text-btn danger-btn" type="button" hidden>
+          カメラを停止
+        </button>
+      </div>
+      <div id="qr-scanner-stage" class="qr-scanner-stage" hidden>
+        <video id="qr-scanner-video" class="qr-scanner-video" playsinline muted autoplay></video>
+        <div class="qr-scanner-guide" aria-hidden="true"></div>
+      </div>
+      <div id="qr-import-status" class="settings-status" hidden aria-live="polite"></div>
+      <form id="qr-manual-import-form" class="qr-manual-section">
+        <label class="form-field">
+          <span class="form-label">手動コピー＆ペースト入力（緊急時・カメラ未使用時）</span>
+          <textarea
+            id="qr-manual-json-input"
+            class="text-input qr-manual-textarea"
+            rows="4"
+            placeholder='{"v":1,"owner":"...","repo":"...","branch":"main","pat":"github_pat_..."}'
+            autocomplete="off"
+          ></textarea>
+        </label>
+        <div class="dialog-actions">
+          <button class="text-btn" type="submit">JSON から設定を取り込む</button>
+        </div>
+      </form>
+      <div class="dialog-actions">
+        <button id="qr-import-close-btn" class="text-btn" type="button">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
