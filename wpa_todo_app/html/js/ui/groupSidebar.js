@@ -34,6 +34,8 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
 
   /** @type {{ mode: "create" | "rename", groupId: string | null }} */
   let dialogMode = { mode: "create", groupId: null };
+  /** @type {string | null} */
+  let openGroupActionId = null;
 
   const runSafe = async (fn) => {
     try {
@@ -144,6 +146,7 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
     const totalGroups = state.groups.length;
 
     state.groups.forEach((group, index) => {
+      const isGroupActionsOpen = openGroupActionId === group.id;
       const rowEl = doc.createElement("div");
       rowEl.className = "group-item";
       if (group.id === state.selectedGroupId) {
@@ -151,6 +154,9 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
       }
       if (group.hasConflict) {
         rowEl.classList.add("has-conflict");
+      }
+      if (isGroupActionsOpen) {
+        rowEl.classList.add("is-actions-open");
       }
 
       const handleEl = doc.createElement("span");
@@ -202,6 +208,20 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
         });
       });
 
+      const groupMoreBtn = doc.createElement("button");
+      groupMoreBtn.type = "button";
+      groupMoreBtn.className = isGroupActionsOpen
+        ? "mini-btn mobile-more-btn is-open"
+        : "mini-btn mobile-more-btn";
+      groupMoreBtn.textContent = "…";
+      groupMoreBtn.title = "グループ操作を開く";
+      groupMoreBtn.setAttribute("aria-label", `グループ「${group.name}」の操作`);
+      groupMoreBtn.setAttribute("aria-expanded", isGroupActionsOpen ? "true" : "false");
+      groupMoreBtn.addEventListener("click", () => {
+        openGroupActionId = openGroupActionId === group.id ? null : group.id;
+        render(store.getState());
+      });
+
       const actionsEl = doc.createElement("div");
       actionsEl.className = "group-item-actions";
 
@@ -233,7 +253,10 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
       renameBtn.textContent = "✎";
       renameBtn.title = "名前を変更";
       renameBtn.setAttribute("aria-label", `${group.name} の名前を変更`);
-      renameBtn.addEventListener("click", () => openRenameDialog(group));
+      renameBtn.addEventListener("click", () => {
+        openGroupActionId = null;
+        openRenameDialog(group);
+      });
 
       const deleteBtn = doc.createElement("button");
       deleteBtn.type = "button";
@@ -243,14 +266,16 @@ export function initGroupSidebar({ doc, store, onGroupSelected, onError }) {
       deleteBtn.setAttribute("aria-label", `${group.name} を削除`);
       deleteBtn.disabled = totalGroups <= 1;
       deleteBtn.addEventListener("click", () => {
+        openGroupActionId = null;
         if (typeof window !== "undefined" && !window.confirm(`グループ「${group.name}」を削除しますか？`)) {
+          render(store.getState());
           return;
         }
         void runSafe(() => store.deleteGroup(group.id));
       });
 
       actionsEl.append(upBtn, downBtn, renameBtn, deleteBtn);
-      rowEl.append(handleEl, selectBtn, actionsEl);
+      rowEl.append(handleEl, selectBtn, groupMoreBtn, actionsEl);
       fragment.appendChild(rowEl);
     });
 

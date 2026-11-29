@@ -116,6 +116,8 @@ export function initTaskList({
   const openNotes = new Set();
   /** @type {Set<string>} */
   const openFutureGroups = new Set();
+  /** @type {string | null} */
+  let openActionKey = null;
   let renderGeneration = 0;
 
   const runSafe = async (fn) => {
@@ -448,10 +450,16 @@ export function initTaskList({
       listEl.className = "subtask-list";
 
       task.subtasks.forEach((subtask, subtaskIndex) => {
+        const subActionKey = `sub:${taskKey}:${subtaskIndex}`;
+        const isSubActionsOpen = openActionKey === subActionKey;
+
         const itemEl = doc.createElement("li");
         itemEl.className = "subtask-item";
         if (subtask.completed) {
           itemEl.classList.add("is-completed");
+        }
+        if (isSubActionsOpen) {
+          itemEl.classList.add("is-actions-open");
         }
 
         const handleEl = doc.createElement("span");
@@ -482,6 +490,20 @@ export function initTaskList({
         titleSpan.className = "subtask-title";
         titleSpan.textContent = subtask.title;
 
+        const subMoreBtn = doc.createElement("button");
+        subMoreBtn.type = "button";
+        subMoreBtn.className = isSubActionsOpen
+          ? "mini-btn mobile-more-btn is-open"
+          : "mini-btn mobile-more-btn";
+        subMoreBtn.textContent = "…";
+        subMoreBtn.title = "サブタスク操作を開く";
+        subMoreBtn.setAttribute("aria-label", `サブタスク「${subtask.title}」の操作`);
+        subMoreBtn.setAttribute("aria-expanded", isSubActionsOpen ? "true" : "false");
+        subMoreBtn.addEventListener("click", () => {
+          openActionKey = openActionKey === subActionKey ? null : subActionKey;
+          render(store.getState());
+        });
+
         const actionsEl = doc.createElement("div");
         actionsEl.className = "item-actions";
 
@@ -492,6 +514,9 @@ export function initTaskList({
         upBtn.title = "上へ移動";
         upBtn.disabled = subtaskIndex === 0;
         upBtn.addEventListener("click", () => {
+          if (openActionKey === subActionKey) {
+            openActionKey = `sub:${taskKey}:${subtaskIndex - 1}`;
+          }
           void runSafe(() =>
             store.reorderSubtask(groupId, sectionIndex, taskIndex, subtaskIndex, subtaskIndex - 1),
           );
@@ -504,6 +529,9 @@ export function initTaskList({
         downBtn.title = "下へ移動";
         downBtn.disabled = subtaskIndex === task.subtasks.length - 1;
         downBtn.addEventListener("click", () => {
+          if (openActionKey === subActionKey) {
+            openActionKey = `sub:${taskKey}:${subtaskIndex + 1}`;
+          }
           void runSafe(() =>
             store.reorderSubtask(groupId, sectionIndex, taskIndex, subtaskIndex, subtaskIndex + 1),
           );
@@ -515,11 +543,13 @@ export function initTaskList({
         editBtn.textContent = "✎";
         editBtn.title = "サブタスクを編集";
         editBtn.addEventListener("click", () => {
+          openActionKey = null;
           if (typeof window === "undefined") {
             return;
           }
           const updated = window.prompt("サブタスクを編集", subtask.title);
           if (updated === null || updated.trim() === "" || updated.trim() === subtask.title) {
+            render(store.getState());
             return;
           }
           void runSafe(() =>
@@ -533,11 +563,12 @@ export function initTaskList({
         delBtn.textContent = "×";
         delBtn.title = "サブタスクを削除";
         delBtn.addEventListener("click", () => {
+          openActionKey = null;
           void runSafe(() => store.deleteSubtask(groupId, sectionIndex, taskIndex, subtaskIndex));
         });
 
         actionsEl.append(upBtn, downBtn, editBtn, delBtn);
-        itemEl.append(handleEl, checkboxEl, titleSpan, actionsEl);
+        itemEl.append(handleEl, checkboxEl, titleSpan, subMoreBtn, actionsEl);
         listEl.appendChild(itemEl);
       });
 
@@ -697,6 +728,8 @@ export function initTaskList({
   }) {
     const { task, taskIndex } = entry;
     const taskKey = `${selectedGroup.id}:${sectionIndex}:${taskIndex}`;
+    const taskActionKey = `task:${taskKey}`;
+    const isTaskActionsOpen = openActionKey === taskActionKey;
     const canMoveToOtherGroup = allGroups.length > 1;
 
     const cardEl = doc.createElement("article");
@@ -707,6 +740,9 @@ export function initTaskList({
     const overdue = isOverdueTask(task, today);
     if (overdue) {
       cardEl.classList.add("is-overdue");
+    }
+    if (isTaskActionsOpen) {
+      cardEl.classList.add("is-actions-open");
     }
 
     const mainRowEl = doc.createElement("div");
@@ -835,6 +871,9 @@ export function initTaskList({
       if (!prevEntry) {
         return;
       }
+      if (openActionKey === taskActionKey) {
+        openActionKey = `task:${selectedGroup.id}:${sectionIndex}:${prevEntry.taskIndex}`;
+      }
       void runSafe(() =>
         store.reorderTask(selectedGroup.id, sectionIndex, taskIndex, prevEntry.taskIndex),
       );
@@ -850,6 +889,9 @@ export function initTaskList({
       if (!nextEntry) {
         return;
       }
+      if (openActionKey === taskActionKey) {
+        openActionKey = `task:${selectedGroup.id}:${sectionIndex}:${nextEntry.taskIndex}`;
+      }
       void runSafe(() =>
         store.reorderTask(selectedGroup.id, sectionIndex, taskIndex, nextEntry.taskIndex),
       );
@@ -861,6 +903,7 @@ export function initTaskList({
     addSubBtn.textContent = "+子";
     addSubBtn.title = "サブタスクを追加";
     addSubBtn.addEventListener("click", () => {
+      openActionKey = null;
       if (openSubtaskForms.has(taskKey)) {
         openSubtaskForms.delete(taskKey);
       } else {
@@ -880,6 +923,7 @@ export function initTaskList({
       if (!imageInputEl) {
         return;
       }
+      openActionKey = null;
       attachTarget = {
         groupId: selectedGroup.id,
         sectionIndex,
@@ -894,6 +938,7 @@ export function initTaskList({
     editBtn.textContent = "✎";
     editBtn.title = "タスクを編集";
     editBtn.addEventListener("click", () => {
+      openActionKey = null;
       openEditDialog(selectedGroup.id, sectionIndex, taskIndex, task);
     });
 
@@ -904,6 +949,7 @@ export function initTaskList({
     moveBtn.title = "別グループへ移動";
     moveBtn.disabled = !canMoveToOtherGroup;
     moveBtn.addEventListener("click", () => {
+      openActionKey = null;
       openMoveDialog(selectedGroup.id, sectionIndex, taskIndex, task, allGroups);
     });
 
@@ -913,11 +959,26 @@ export function initTaskList({
     deleteBtn.textContent = "×";
     deleteBtn.title = "タスクを削除";
     deleteBtn.addEventListener("click", () => {
+      openActionKey = null;
       void runSafe(() => store.deleteTask(selectedGroup.id, sectionIndex, taskIndex));
     });
 
+    const moreBtn = doc.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = isTaskActionsOpen
+      ? "mini-btn mobile-more-btn is-open"
+      : "mini-btn mobile-more-btn";
+    moreBtn.textContent = "…";
+    moreBtn.title = "タスク操作を開く";
+    moreBtn.setAttribute("aria-label", `タスク「${task.title}」の操作`);
+    moreBtn.setAttribute("aria-expanded", isTaskActionsOpen ? "true" : "false");
+    moreBtn.addEventListener("click", () => {
+      openActionKey = openActionKey === taskActionKey ? null : taskActionKey;
+      render(store.getState());
+    });
+
     actionsEl.append(upBtn, downBtn, addSubBtn, addImgBtn, editBtn, moveBtn, deleteBtn);
-    mainRowEl.append(handleEl, checkboxEl, bodyEl, actionsEl);
+    mainRowEl.append(handleEl, checkboxEl, bodyEl, moreBtn, actionsEl);
     cardEl.appendChild(mainRowEl);
 
     if (task.note && openNotes.has(taskKey)) {
@@ -950,6 +1011,15 @@ export function initTaskList({
 
     const selectedGroup = state.selectedGroup;
     const documentModel = state.selectedDocument;
+
+    if (
+      openActionKey &&
+      (!selectedGroup ||
+        (!openActionKey.startsWith(`task:${selectedGroup.id}:`) &&
+          !openActionKey.startsWith(`sub:${selectedGroup.id}:`)))
+    ) {
+      openActionKey = null;
+    }
 
     if (!selectedGroup || !documentModel) {
       blobUrlManager?.retainOnly([]);
