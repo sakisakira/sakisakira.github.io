@@ -5,7 +5,34 @@ import { isValidDateString, isValidRepeatRule } from "./recurrence.js";
 const TRAILING_DUE_PATTERN = /\s+`due:(\d{4}-\d{2}-\d{2})`$/;
 const TRAILING_REPEAT_PATTERN = /\s+`repeat:(daily|weekly|monthly|yearly|after-[1-9]\d*d)`$/;
 const TRAILING_ANY_META_PATTERN = /\s+(`(?:due|repeat):[^`]*`)$/;
+const NOTE_LINE_PATTERN = /^  >(?: (.*))?$/;
 export const ASSET_PATH_PATTERN = /^\.\.\/assets\/([^/?#]+)$/;
+
+/**
+ * Normalize a task note string: unify line endings to LF, strip leading/trailing blank lines,
+ * and return an empty string when no non-whitespace content remains.
+ * @param {unknown} rawNote
+ * @returns {string}
+ */
+export function normalizeTaskNote(rawNote) {
+  if (typeof rawNote !== "string") {
+    return "";
+  }
+  const normalized = rawNote.replace(/\r\n?/g, "\n");
+  if (!normalized.trim()) {
+    return "";
+  }
+  const lines = normalized.split("\n");
+  let start = 0;
+  let end = lines.length - 1;
+  while (start <= end && lines[start].trim() === "") {
+    start += 1;
+  }
+  while (end >= start && lines[end].trim() === "") {
+    end -= 1;
+  }
+  return lines.slice(start, end + 1).join("\n");
+}
 
 /**
  * Extract trailing backtick metadata tokens (due / repeat) from a task line.
@@ -72,11 +99,12 @@ export function extractTrailingMetadata(rawText) {
  * - `# Group Title`
  * - `## Conflict Heading`
  * - `- [ ] / - [x] Task` with trailing `due:` and `repeat:` tokens
+ * - `  > Note line` (optional multiline task note)
  * - `  - [ ] / - [x] Subtask`
  * - `  - ![alt](../assets/filename.jpg)`
  * Non-empty unrecognized lines and malformed trailing metadata tokens are recorded in `warnings`.
  * @param {string} markdownText
- * @returns {{ title: string, sections: Array<{ type: "main" | "conflict", heading: string | null, tasks: Array<{ title: string, completed: boolean, due: string | null, repeat: string | null, subtasks: Array<{ title: string, completed: boolean }>, images: Array<{ alt: string, path: string }> }> }>, warnings: Array<{ line: number, kind: "unrecognized_line" | "invalid_metadata", text: string }> }}
+ * @returns {{ title: string, sections: Array<{ type: "main" | "conflict", heading: string | null, tasks: Array<{ title: string, completed: boolean, due: string | null, repeat: string | null, note: string, subtasks: Array<{ title: string, completed: boolean }>, images: Array<{ alt: string, path: string }> }> }>, warnings: Array<{ line: number, kind: "unrecognized_line" | "invalid_metadata", text: string }> }}
  */
 export function parseTaskDocument(markdownText) {
   const normalized = String(markdownText ?? "").replace(/\r\n?/g, "\n");
@@ -97,6 +125,8 @@ export function parseTaskDocument(markdownText) {
   let currentSection = mainSection;
   let currentTask = null;
   let foundTitle = false;
+  /** @type {Map<object, string[]>} */
+  const noteLinesByTask = new Map();
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
@@ -133,6 +163,7 @@ export function parseTaskDocument(markdownText) {
         completed,
         due,
         repeat,
+        note: "",
         subtasks: [],
         images: [],
       };
@@ -150,6 +181,17 @@ export function parseTaskDocument(markdownText) {
     }
 
     if (currentTask) {
+      const noteMatch = NOTE_LINE_PATTERN.exec(line);
+      if (noteMatch) {
+        let noteLines = noteLinesByTask.get(currentTask);
+        if (!noteLines) {
+          noteLines = [];
+          noteLinesByTask.set(currentTask, noteLines);
+        }
+        noteLines.push(noteMatch[1] ?? "");
+        continue;
+      }
+
       const subtaskMatch = /^  - \[([ xX])\] (.*)$/.exec(line);
       if (subtaskMatch) {
         currentTask.subtasks.push({
@@ -176,13 +218,18 @@ export function parseTaskDocument(markdownText) {
     });
   }
 
+  for (const [task, noteLines] of noteLinesByTask.entries()) {
+    task.note = normalizeTaskNote(noteLines.join("\n"));
+  }
+
   return doc;
 }
 
 /**
- * Serialize a single task (including subtasks and image links) into Markdown lines.
+ * Serialize a single task (including note, subtasks, and image links) into Markdown lines.
  * Metadata tokens are always emitted in `due:` -> `repeat:` order.
- * @param {{ title: string, completed: boolean, due?: string | null, repeat?: string | null, subtasks?: Array<{ title: string, completed: boolean }>, images?: Array<{ alt: string, path: string }> }} task
+ * Child lines are emitted in note -> subtasks -> images order.
+ * @param {{ title: string, completed: boolean, due?: string | null, repeat?: string | null, note?: string, subtasks?: Array<{ title: string, completed: boolean }>, images?: Array<{ alt: string, path: string }> }} task
  * @returns {string}
  */
 export function serializeTask(task) {
@@ -197,6 +244,13 @@ export function serializeTask(task) {
   }
 
   const lines = [parts.join(" ")];
+
+  const normalizedNote = normalizeTaskNote(task.note);
+  if (normalizedNote) {
+    for (const noteLine of normalizedNote.split("\n")) {
+      lines.push(noteLine === "" ? "  >" : `  > ${noteLine}`);
+    }
+  }
 
   if (Array.isArray(task.subtasks)) {
     for (const sub of task.subtasks) {

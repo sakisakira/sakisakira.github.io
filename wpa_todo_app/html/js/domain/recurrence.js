@@ -254,6 +254,7 @@ function cloneTask(task) {
     completed: Boolean(task.completed),
     due: task.due ?? null,
     repeat: task.repeat ?? null,
+    note: typeof task.note === "string" ? task.note : "",
     subtasks: Array.isArray(task.subtasks)
       ? task.subtasks.map((sub) => ({ title: sub.title, completed: Boolean(sub.completed) }))
       : [],
@@ -296,6 +297,7 @@ export function splitRecurringTaskOnComplete(task, completedDate) {
     completed: false,
     due: nextDue,
     repeat: baseClone.repeat,
+    note: baseClone.note,
     subtasks: baseClone.subtasks.map((sub) => ({
       title: sub.title,
       completed: false,

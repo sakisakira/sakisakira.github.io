@@ -637,6 +637,42 @@
   font-weight: 600;
 }
 
+.meta-note-btn {
+  cursor: pointer;
+  color: var(--color-primary);
+  border-color: #bfdbfe;
+  background-color: #eff6ff;
+}
+
+.meta-note-btn:hover {
+  background-color: #dbeafe;
+}
+
+.meta-note-btn.is-expanded {
+  font-weight: 600;
+}
+
+.task-note-box {
+  margin-top: var(--space-2);
+  margin-left: 34px;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid #93c5fd;
+  border-radius: var(--radius-sm);
+  background-color: #f8fafc;
+  color: var(--color-text);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.task-note-textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 .subtask-area {
   margin-top: var(--space-2);
   margin-left: 34px;
@@ -1128,6 +1164,7 @@
   }
 
   .subtask-area,
+  .task-note-box,
   .task-images-row {
     margin-left: 16px;
   }

@@ -9,6 +9,7 @@ import {
 import { allocateGroupEntry, buildArchiveFilePath, createInitialGroupsData } from "../domain/groups.js";
 import {
   extractReferencedAssets,
+  normalizeTaskNote,
   parseTaskDocument,
   serializeTask,
   serializeTaskDocument,
@@ -513,7 +514,7 @@ export function createTodoStore(storage, options = {}) {
     /**
      * Add a new task to the primary section of a group.
      * @param {string} groupId
-     * @param {{ title: string, due?: string | null, repeat?: string | null }} input
+     * @param {{ title: string, due?: string | null, repeat?: string | null, note?: string }} input
      */
     async addTask(groupId, input) {
       const trimmedTitle = String(input?.title ?? "").trim();
@@ -522,6 +523,7 @@ export function createTodoStore(storage, options = {}) {
       }
       const due = input?.due && isValidDateString(input.due) ? input.due : null;
       const repeat = input?.repeat && isValidRepeatRule(input.repeat) ? input.repeat : null;
+      const note = normalizeTaskNote(input?.note);
 
       await mutateGroupDocument(groupId, (doc) => {
         const mainSection = ensureMainSection(doc);
@@ -530,6 +532,7 @@ export function createTodoStore(storage, options = {}) {
           completed: false,
           due,
           repeat,
+          note,
           subtasks: [],
           images: [],
         });
@@ -537,11 +540,11 @@ export function createTodoStore(storage, options = {}) {
     },
 
     /**
-     * Update an existing task's title, due date, and/or repeat rule.
+     * Update an existing task's title, due date, repeat rule, and/or note.
      * @param {string} groupId
      * @param {number} sectionIndex
      * @param {number} taskIndex
-     * @param {{ title?: string, due?: string | null, repeat?: string | null }} patch
+     * @param {{ title?: string, due?: string | null, repeat?: string | null, note?: string }} patch
      */
     async updateTask(groupId, sectionIndex, taskIndex, patch) {
       await mutateGroupDocument(groupId, (doc) => {
@@ -561,6 +564,9 @@ export function createTodoStore(storage, options = {}) {
         }
         if (patch.repeat !== undefined) {
           task.repeat = patch.repeat && isValidRepeatRule(patch.repeat) ? patch.repeat : null;
+        }
+        if (patch.note !== undefined) {
+          task.note = normalizeTaskNote(patch.note);
         }
         return true;
       });

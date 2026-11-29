@@ -150,6 +150,9 @@ export function initTaskList({
   const editRepeatDaysEl = /** @type {HTMLInputElement | null} */ (
     doc.getElementById("task-edit-repeat-days")
   );
+  const editNoteEl = /** @type {HTMLTextAreaElement | null} */ (
+    doc.getElementById("task-edit-note")
+  );
   const editCancelBtn = doc.getElementById("task-edit-cancel");
 
   const moveDialogEl = /** @type {HTMLDialogElement | null} */ (doc.getElementById("task-move-dialog"));
@@ -176,6 +179,8 @@ export function initTaskList({
   let activeDrag = null;
   /** @type {Set<string>} */
   const openSubtaskForms = new Set();
+  /** @type {Set<string>} */
+  const openNotes = new Set();
   /** @type {Set<string>} */
   const openFutureGroups = new Set();
   let renderGeneration = 0;
@@ -278,6 +283,7 @@ export function initTaskList({
       }
 
       const target = editTarget;
+      const note = editNoteEl ? editNoteEl.value : undefined;
       editDialogEl.close();
 
       void runSafe(() =>
@@ -285,6 +291,7 @@ export function initTaskList({
           title,
           due,
           repeat,
+          note,
         }),
       );
     });
@@ -442,6 +449,9 @@ export function initTaskList({
         editRepeatDaysEl.value = "30";
       }
       syncRepeatDaysVisibility();
+    }
+    if (editNoteEl) {
+      editNoteEl.value = task.note ?? "";
     }
 
     editDialogEl.showModal();
@@ -800,7 +810,7 @@ export function initTaskList({
     titleEl.textContent = task.title;
     bodyEl.appendChild(titleEl);
 
-    if (task.due || task.repeat || task.images.length > 0) {
+    if (task.due || task.repeat || task.note || task.images.length > 0) {
       const metaRowEl = doc.createElement("div");
       metaRowEl.className = "task-meta-row";
 
@@ -816,6 +826,26 @@ export function initTaskList({
         repeatBadge.className = "meta-badge meta-repeat";
         repeatBadge.textContent = `🔁 ${task.repeat}`;
         metaRowEl.appendChild(repeatBadge);
+      }
+
+      if (task.note) {
+        const isExpanded = openNotes.has(taskKey);
+        const noteBtn = doc.createElement("button");
+        noteBtn.type = "button";
+        noteBtn.className = isExpanded
+          ? "meta-badge meta-note-btn is-expanded"
+          : "meta-badge meta-note-btn";
+        noteBtn.textContent = isExpanded ? "📝 メモを隠す" : "📝 メモ";
+        noteBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+        noteBtn.addEventListener("click", () => {
+          if (openNotes.has(taskKey)) {
+            openNotes.delete(taskKey);
+          } else {
+            openNotes.add(taskKey);
+          }
+          render(store.getState());
+        });
+        metaRowEl.appendChild(noteBtn);
       }
 
       if (task.images.length > 0) {
@@ -928,6 +958,13 @@ export function initTaskList({
     actionsEl.append(upBtn, downBtn, addSubBtn, addImgBtn, editBtn, moveBtn, deleteBtn);
     mainRowEl.append(handleEl, checkboxEl, bodyEl, actionsEl);
     cardEl.appendChild(mainRowEl);
+
+    if (task.note && openNotes.has(taskKey)) {
+      const noteBoxEl = doc.createElement("div");
+      noteBoxEl.className = "task-note-box";
+      noteBoxEl.textContent = task.note;
+      cardEl.appendChild(noteBoxEl);
+    }
 
     if (task.images.length > 0) {
       cardEl.appendChild(
