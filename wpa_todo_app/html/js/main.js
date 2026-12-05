@@ -13,7 +13,7 @@ import { initQrHandoverModal } from "./ui/qrHandoverModal.js";
 import { initSettingsModal } from "./ui/settingsModal.js";
 import { initTaskList } from "./ui/taskList.js";
 
-export const APP_VERSION = "1.3.2";
+export const APP_VERSION = "1.3.3";
 
 /**
  * Control full-screen mobile view switching between the group list and active task list.

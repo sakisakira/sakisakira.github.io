@@ -2,7 +2,7 @@
 // strict sequential Push, on-demand asset caching, and 5-state status computation.
 
 import { buildArchiveFilePath, buildTaskFilePath, parseGroupsJson, serializeGroupsJson } from "../domain/groups.js";
-import { parseTaskDocument } from "../domain/markdown.js";
+import { extractReferencedAssets, parseTaskDocument } from "../domain/markdown.js";
 import { mergeConflictedMarkdown, mergeGroupsManifest } from "../domain/merge.js";
 import { formatLocalDateTime } from "../domain/recurrence.js";
 import { META_KEYS } from "../storage/db.js";
@@ -99,6 +99,8 @@ export function createSyncEngine(deps) {
 
   /** @type {Map<string, Promise<Blob | null>>} */
   const inFlightAssets = new Map();
+  /** @type {Set<string>} */
+  const knownMissingRemoteAssets = new Set();
   /** @type {Promise<unknown> | null} */
   let activeSyncPromise = null;
 
@@ -192,8 +194,9 @@ export function createSyncEngine(deps) {
     let tree = await client.getTree(lastTreeETag);
     if (tree.status === "not_modified") {
       if (!localPending && !lastError) {
-        lastSyncedAt = nowDate().toISOString();
         lastError = null;
+        await precacheActiveAssets(null);
+        lastSyncedAt = nowDate().toISOString();
         await saveSyncState();
         return { outcome: "not_modified", pushed: false, renumbered: [] };
       }
@@ -209,6 +212,9 @@ export function createSyncEngine(deps) {
       await saveSyncState();
       return { outcome: "uninitialized", pushed: false };
     }
+
+    // Remote tree changed or was fetched fresh: re-evaluate missing remote assets against it.
+    knownMissingRemoteAssets.clear();
 
     /** @type {Map<string, string>} */
     const treeMap = new Map();
@@ -629,14 +635,17 @@ export function createSyncEngine(deps) {
       didPush = true;
     }
 
-    // Step 4: Reload in-memory store, run local asset cache GC, and persist sync metadata.
+    // Step 4: Reload in-memory store, run local asset cache GC, precache active remote assets,
+    // and persist sync metadata.
     await store.reloadFromStorage();
     await store.runLocalAssetGc();
+
+    lastError = null;
+    await precacheActiveAssets(treeMap);
 
     lastSyncedAt = nowDate().toISOString();
     // Clear cached ETag when we pushed commits so the next check fetches the new tree ETag.
     lastTreeETag = didPush ? null : tree.etag ?? null;
-    lastError = null;
     await saveSyncState();
 
     if (renumbered.length > 0) {
@@ -702,6 +711,48 @@ export function createSyncEngine(deps) {
 
     activeSyncPromise = runLoop;
     return runLoop;
+  }
+
+  /**
+   * Precache any image assets referenced by active tasks that are not yet stored in IndexedDB
+   * so folded thumbnails remain viewable offline without prior manual expansion.
+   * @param {Map<string, string> | null} [treeMap=null]
+   */
+  async function precacheActiveAssets(treeMap = null) {
+    if (!isOnline()) {
+      return;
+    }
+    const groups = await storage.getAllGroups();
+    const referenced = new Set();
+    for (const group of groups) {
+      for (const filename of extractReferencedAssets(group.markdown)) {
+        referenced.add(filename);
+      }
+    }
+    if (referenced.size === 0) {
+      return;
+    }
+
+    const cachedAssets = await storage.getAllAssets();
+    const cachedSet = new Set(cachedAssets.map((asset) => asset.filename));
+
+    for (const filename of referenced) {
+      if (cachedSet.has(filename)) {
+        continue;
+      }
+      if (treeMap) {
+        if (!treeMap.has(`assets/${filename}`)) {
+          knownMissingRemoteAssets.add(filename);
+          continue;
+        }
+      } else if (knownMissingRemoteAssets.has(filename)) {
+        continue;
+      }
+      const blob = await fetchRemoteAsset(filename);
+      if (!blob && isOnline()) {
+        knownMissingRemoteAssets.add(filename);
+      }
+    }
   }
 
   /**

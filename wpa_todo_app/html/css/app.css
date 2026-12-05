@@ -682,18 +682,21 @@
   font-weight: 600;
 }
 
-.meta-note-btn {
+.meta-note-btn,
+.meta-image-btn {
   cursor: pointer;
   color: var(--color-primary);
   border-color: #bfdbfe;
   background-color: #eff6ff;
 }
 
-.meta-note-btn:hover {
+.meta-note-btn:hover,
+.meta-image-btn:hover {
   background-color: #dbeafe;
 }
 
-.meta-note-btn.is-expanded {
+.meta-note-btn.is-expanded,
+.meta-image-btn.is-expanded {
   font-weight: 600;
 }
 

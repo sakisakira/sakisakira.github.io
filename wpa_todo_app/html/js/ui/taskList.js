@@ -122,6 +122,8 @@ export function initTaskList({
   /** @type {Set<string>} */
   const openNotes = new Set();
   /** @type {Set<string>} */
+  const openImages = new Set();
+  /** @type {Set<string>} */
   const openFutureGroups = new Set();
   /** @type {string | null} */
   let openActionKey = null;
@@ -351,6 +353,7 @@ export function initTaskList({
 
       void runSafe(async () => {
         const today = formatLocalDate();
+        const targetTaskKey = `${target.groupId}:${target.sectionIndex}:${target.taskIndex}`;
         let attachedCount = 0;
         let totalBytes = 0;
 
@@ -358,6 +361,8 @@ export function initTaskList({
           const compressed = await compressImageToJpeg(file);
           const filename = generateAssetFilename(today);
           const alt = sanitizeImageAlt(file.name);
+          // Expand thumbnails immediately so the user can verify newly attached images right away.
+          openImages.add(targetTaskKey);
           await store.attachTaskImage(target.groupId, target.sectionIndex, target.taskIndex, {
             filename,
             blob: compressed.blob,
@@ -950,10 +955,25 @@ export function initTaskList({
       }
 
       if (task.images.length > 0) {
-        const imgBadge = doc.createElement("span");
-        imgBadge.className = "meta-badge";
-        imgBadge.textContent = `🖼 ${task.images.length}`;
-        metaRowEl.appendChild(imgBadge);
+        const isImagesExpanded = openImages.has(taskKey);
+        const imgBtn = doc.createElement("button");
+        imgBtn.type = "button";
+        imgBtn.className = isImagesExpanded
+          ? "meta-badge meta-image-btn is-expanded"
+          : "meta-badge meta-image-btn";
+        imgBtn.textContent = isImagesExpanded
+          ? `🖼 画像を隠す (${task.images.length})`
+          : `🖼 画像 (${task.images.length})`;
+        imgBtn.setAttribute("aria-expanded", isImagesExpanded ? "true" : "false");
+        imgBtn.addEventListener("click", () => {
+          if (openImages.has(taskKey)) {
+            openImages.delete(taskKey);
+          } else {
+            openImages.add(taskKey);
+          }
+          render(store.getState());
+        });
+        metaRowEl.appendChild(imgBtn);
       }
 
       bodyEl.appendChild(metaRowEl);
@@ -1095,9 +1115,13 @@ export function initTaskList({
     }
 
     if (task.images.length > 0) {
-      cardEl.appendChild(
-        buildTaskImagesArea(selectedGroup.id, sectionIndex, taskIndex, task, generation),
-      );
+      if (openImages.has(taskKey)) {
+        cardEl.appendChild(
+          buildTaskImagesArea(selectedGroup.id, sectionIndex, taskIndex, task, generation),
+        );
+      }
+    } else {
+      openImages.delete(taskKey);
     }
 
     if (task.subtasks.length > 0 || openSubtaskForms.has(taskKey)) {
@@ -1133,6 +1157,7 @@ export function initTaskList({
       today,
       openSubtaskForms: [...openSubtaskForms].sort(),
       openNotes: [...openNotes].sort(),
+      openImages: [...openImages].sort(),
       openActionKey,
     });
 
