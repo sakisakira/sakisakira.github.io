@@ -13,7 +13,7 @@ import { initQrHandoverModal } from "./ui/qrHandoverModal.js";
 import { initSettingsModal } from "./ui/settingsModal.js";
 import { initTaskList } from "./ui/taskList.js";
 
-export const APP_VERSION = "1.3.0";
+export const APP_VERSION = "1.3.1";
 
 /**
  * Control full-screen mobile view switching between the group list and active task list.
@@ -378,6 +378,9 @@ export async function bootApp() {
           "markdown-warnings",
           warningText ? { level: "warning", text: warningText } : null,
         );
+      },
+      onUserTyping: () => {
+        syncScheduler.delayPendingPush();
       },
       showToast: (message, options) => showToast(document, message, options),
       onError: handleError,

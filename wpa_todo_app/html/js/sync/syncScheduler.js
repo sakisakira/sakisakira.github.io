@@ -70,6 +70,16 @@ export function createSyncScheduler(options) {
   }
 
   /**
+   * Push back an already-pending debounced sync while the user is actively typing.
+   * Does nothing if no debounced push is currently scheduled.
+   */
+  function delayPendingPush() {
+    if (debounceTimer !== null) {
+      scheduleDebouncedPush();
+    }
+  }
+
+  /**
    * Handle visibility transitions: start/stop polling and trigger foreground sync with cooldown.
    * @param {"visible" | "hidden"} visibilityState
    */
@@ -147,6 +157,7 @@ export function createSyncScheduler(options) {
     start,
     stop,
     scheduleDebouncedPush,
+    delayPendingPush,
     handleVisibilityChange,
     handleOnline,
     handleOffline,

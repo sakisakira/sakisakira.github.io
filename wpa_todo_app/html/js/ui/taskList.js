@@ -37,6 +37,7 @@ function formatShortMonthDay(dateStr) {
  *   blobUrlManager?: ReturnType<import("../storage/imagePipeline.js").createBlobUrlManager>,
  *   fetchRemoteAsset?: (filename: string) => Promise<Blob | null>,
  *   onParseWarningsChange?: (warningText: string | null) => void,
+ *   onUserTyping?: () => void,
  *   showToast?: (message: string, options?: { isError?: boolean, durationMs?: number, actionLabel?: string, onAction?: () => void }) => void,
  *   onError?: (err: unknown) => void
  * }} params
@@ -47,6 +48,7 @@ export function initTaskList({
   blobUrlManager,
   fetchRemoteAsset,
   onParseWarningsChange,
+  onUserTyping,
   showToast,
   onError,
 }) {
@@ -112,12 +114,18 @@ export function initTaskList({
   let previewTarget = null;
   /** @type {Set<string>} */
   const openSubtaskForms = new Set();
+  /** @type {Map<string, string>} */
+  const subtaskDrafts = new Map();
   /** @type {Set<string>} */
   const openNotes = new Set();
   /** @type {Set<string>} */
   const openFutureGroups = new Set();
   /** @type {string | null} */
   let openActionKey = null;
+  /** @type {string | null} */
+  let pendingFocusSubtaskKey = null;
+  /** @type {string | null} */
+  let lastRenderSignature = null;
   let renderGeneration = 0;
 
   const runSafe = async (fn) => {
@@ -179,8 +187,27 @@ export function initTaskList({
   }
 
   if (addTaskFormEl && addTaskTitleEl && addTaskDueEl) {
+    let isAddTaskComposing = false;
+    addTaskTitleEl.addEventListener("compositionstart", () => {
+      isAddTaskComposing = true;
+    });
+    addTaskTitleEl.addEventListener("compositionend", () => {
+      isAddTaskComposing = false;
+    });
+    addTaskTitleEl.addEventListener("input", () => {
+      onUserTyping?.();
+    });
+    addTaskTitleEl.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (isAddTaskComposing || event.isComposing)) {
+        event.preventDefault();
+      }
+    });
+
     addTaskFormEl.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (isAddTaskComposing) {
+        return;
+      }
       const state = store.getState();
       if (!state.selectedGroupId) {
         return;
@@ -583,7 +610,26 @@ export function initTaskList({
       inputEl.type = "text";
       inputEl.className = "text-input subtask-input";
       inputEl.placeholder = "サブタスクを入力...";
-      inputEl.required = true;
+      inputEl.value = subtaskDrafts.get(taskKey) ?? "";
+
+      let isComposing = false;
+      let isSubmitting = false;
+
+      inputEl.addEventListener("compositionstart", () => {
+        isComposing = true;
+      });
+      inputEl.addEventListener("compositionend", () => {
+        isComposing = false;
+      });
+      inputEl.addEventListener("input", () => {
+        subtaskDrafts.set(taskKey, inputEl.value);
+        onUserTyping?.();
+      });
+      inputEl.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && (isComposing || event.isComposing)) {
+          event.preventDefault();
+        }
+      });
 
       const submitBtn = doc.createElement("button");
       submitBtn.type = "submit";
@@ -596,22 +642,39 @@ export function initTaskList({
       closeBtn.textContent = "閉じる";
       closeBtn.addEventListener("click", () => {
         openSubtaskForms.delete(taskKey);
+        subtaskDrafts.delete(taskKey);
+        if (pendingFocusSubtaskKey === taskKey) {
+          pendingFocusSubtaskKey = null;
+        }
         render(store.getState());
       });
 
       formEl.addEventListener("submit", (event) => {
         event.preventDefault();
+        if (isSubmitting || isComposing) {
+          return;
+        }
         const title = inputEl.value.trim();
         if (!title) {
           return;
         }
+        isSubmitting = true;
+        subtaskDrafts.delete(taskKey);
         inputEl.value = "";
-        void runSafe(() => store.addSubtask(groupId, sectionIndex, taskIndex, title));
+        pendingFocusSubtaskKey = taskKey;
+        void runSafe(() => store.addSubtask(groupId, sectionIndex, taskIndex, title)).finally(
+          () => {
+            isSubmitting = false;
+          },
+        );
       });
 
       formEl.append(inputEl, submitBtn, closeBtn);
       containerEl.appendChild(formEl);
-      queueMicrotask(() => inputEl.focus());
+      if (pendingFocusSubtaskKey === taskKey) {
+        pendingFocusSubtaskKey = null;
+        queueMicrotask(() => inputEl.focus());
+      }
     }
 
     return containerEl;
@@ -906,8 +969,10 @@ export function initTaskList({
       openActionKey = null;
       if (openSubtaskForms.has(taskKey)) {
         openSubtaskForms.delete(taskKey);
+        subtaskDrafts.delete(taskKey);
       } else {
         openSubtaskForms.add(taskKey);
+        pendingFocusSubtaskKey = taskKey;
       }
       render(store.getState());
     });
@@ -1006,9 +1071,6 @@ export function initTaskList({
    * @param {ReturnType<typeof store.getState>} state
    */
   function render(state) {
-    renderGeneration += 1;
-    const generation = renderGeneration;
-
     const selectedGroup = state.selectedGroup;
     const documentModel = state.selectedDocument;
 
@@ -1020,6 +1082,28 @@ export function initTaskList({
     ) {
       openActionKey = null;
     }
+
+    const today = formatLocalDate();
+    const renderSignature = JSON.stringify({
+      selectedGroupId: selectedGroup?.id ?? null,
+      markdown: selectedGroup?.markdown ?? null,
+      lookaheadDays: state.lookaheadDays,
+      groups: state.groups.map((g) => `${g.id}:${g.name}`),
+      today,
+      openSubtaskForms: [...openSubtaskForms].sort(),
+      openNotes: [...openNotes].sort(),
+      openActionKey,
+    });
+
+    // Skip rebuilding DOM when nothing visible changed (e.g. own auto-push clearing dirty/sha),
+    // preserving active input focus, typed text, and IME composition state untouched.
+    if (renderSignature === lastRenderSignature) {
+      return;
+    }
+    lastRenderSignature = renderSignature;
+
+    renderGeneration += 1;
+    const generation = renderGeneration;
 
     if (!selectedGroup || !documentModel) {
       blobUrlManager?.retainOnly([]);
@@ -1058,7 +1142,6 @@ export function initTaskList({
       archiveBtnEl.textContent = `完了済みを整理 (${completedCount})`;
     }
 
-    const today = formatLocalDate();
     const fragment = doc.createDocumentFragment();
     let totalMainAndConflictVisible = 0;
     /** @type {Array<{ sectionIndex: number, taskIndex: number, task: ReturnType<typeof store.getState>["selectedDocument"]["sections"][0]["tasks"][0] }>} */
