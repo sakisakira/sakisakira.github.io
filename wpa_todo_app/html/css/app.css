@@ -378,7 +378,9 @@
 .main-content {
   flex: 1;
   min-width: 0;
-  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4) var(--space-4) 0;
   max-width: 960px;
 }
 
@@ -422,10 +424,25 @@
 }
 
 .add-task-form {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-4);
+  margin: var(--space-3) calc(var(--space-4) * -1) 0;
+  padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom));
+  background-color: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.task-due-toggle-btn.is-open,
+.task-due-toggle-btn.has-due {
+  border-color: var(--color-primary);
+  background-color: #eff6ff;
+  color: var(--color-primary);
 }
 
 .text-input {
@@ -455,6 +472,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  padding-bottom: var(--space-2);
 }
 
 .future-details {
@@ -462,6 +480,8 @@
   border-radius: var(--radius-md);
   background-color: var(--color-surface);
   padding: var(--space-2) var(--space-3);
+  scroll-margin-top: calc(var(--header-height) + env(safe-area-inset-top) + var(--space-3));
+  scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom));
 }
 
 .future-summary {
@@ -579,6 +599,23 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3);
+  scroll-margin-top: calc(var(--header-height) + env(safe-area-inset-top) + var(--space-3));
+  scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom));
+}
+
+.task-card.is-just-added {
+  animation: task-added-flash 1.4s ease-out;
+}
+
+@keyframes task-added-flash {
+  0% {
+    background-color: #dbeafe;
+    border-color: var(--color-primary);
+  }
+  100% {
+    background-color: var(--color-surface);
+    border-color: var(--color-border);
+  }
 }
 
 .task-card.is-overdue {
@@ -1003,6 +1040,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  margin-bottom: var(--space-4);
   padding: var(--space-4);
   border: 2px solid #fca5a5;
   border-radius: var(--radius-md);
@@ -1078,7 +1116,7 @@
 .toast-region {
   position: fixed;
   right: var(--space-4);
-  bottom: var(--space-4);
+  bottom: calc(80px + env(safe-area-inset-bottom));
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -1164,7 +1202,7 @@
   }
 
   .app-shell.mobile-view-tasks .main-content {
-    display: block;
+    display: flex;
     width: 100%;
   }
 
@@ -1187,7 +1225,39 @@
   }
 
   .main-content {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-3) 0;
+  }
+
+  .add-task-form {
+    gap: 6px;
+    margin: var(--space-2) calc(var(--space-3) * -1) 0;
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom));
+  }
+
+  .task-title-input {
+    flex: 1 1 0;
+    order: 1;
+  }
+
+  .task-due-toggle-btn {
+    order: 2;
+    flex-shrink: 0;
+  }
+
+  .task-add-submit-btn {
+    order: 3;
+    flex-shrink: 0;
+  }
+
+  .add-task-form .task-due-input {
+    display: none;
+    order: 4;
+    flex: 1 0 100%;
+    width: 100%;
+  }
+
+  .add-task-form.is-due-open .task-due-input {
+    display: block;
   }
 
   .task-section {

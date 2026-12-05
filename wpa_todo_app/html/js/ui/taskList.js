@@ -54,6 +54,9 @@ export function initTaskList({
 }) {
   const addTaskFormEl = /** @type {HTMLFormElement | null} */ (doc.getElementById("add-task-form"));
   const addTaskTitleEl = /** @type {HTMLInputElement | null} */ (doc.getElementById("new-task-title"));
+  const addTaskDueToggleBtn = /** @type {HTMLButtonElement | null} */ (
+    doc.getElementById("new-task-due-toggle")
+  );
   const addTaskDueEl = /** @type {HTMLInputElement | null} */ (doc.getElementById("new-task-due"));
   const taskListRegionEl = doc.getElementById("task-list-region");
   const alertBannerEl = doc.getElementById("alert-banner-region");
@@ -124,6 +127,8 @@ export function initTaskList({
   let openActionKey = null;
   /** @type {string | null} */
   let pendingFocusSubtaskKey = null;
+  /** @type {{ groupId: string, title: string } | null} */
+  let pendingAddedReveal = null;
   /** @type {string | null} */
   let lastRenderSignature = null;
   let renderGeneration = 0;
@@ -187,6 +192,32 @@ export function initTaskList({
   }
 
   if (addTaskFormEl && addTaskTitleEl && addTaskDueEl) {
+    const syncAddDueToggleState = (isOpen) => {
+      if (!addTaskDueToggleBtn) {
+        return;
+      }
+      const open = Boolean(isOpen);
+      addTaskFormEl.classList.toggle("is-due-open", open);
+      addTaskDueToggleBtn.classList.toggle("is-open", open);
+      addTaskDueToggleBtn.classList.toggle("has-due", Boolean(addTaskDueEl.value));
+      addTaskDueToggleBtn.setAttribute("aria-expanded", String(open));
+    };
+
+    if (addTaskDueToggleBtn) {
+      addTaskDueToggleBtn.addEventListener("click", () => {
+        const nextOpen = !addTaskFormEl.classList.contains("is-due-open");
+        syncAddDueToggleState(nextOpen);
+        if (nextOpen) {
+          addTaskDueEl.focus();
+        }
+      });
+    }
+
+    addTaskDueEl.addEventListener("change", () => {
+      syncAddDueToggleState(addTaskFormEl.classList.contains("is-due-open"));
+      onUserTyping?.();
+    });
+
     let isAddTaskComposing = false;
     addTaskTitleEl.addEventListener("compositionstart", () => {
       isAddTaskComposing = true;
@@ -217,10 +248,20 @@ export function initTaskList({
         return;
       }
       const due = addTaskDueEl.value || null;
+      const targetGroupId = state.selectedGroupId;
       addTaskTitleEl.value = "";
       addTaskDueEl.value = "";
+      syncAddDueToggleState(false);
 
-      void runSafe(() => store.addTask(state.selectedGroupId, { title, due }));
+      pendingAddedReveal = { groupId: targetGroupId, title };
+      void runSafe(async () => {
+        try {
+          await store.addTask(targetGroupId, { title, due });
+        } catch (error) {
+          pendingAddedReveal = null;
+          throw error;
+        }
+      });
     });
   }
 
@@ -1146,11 +1187,24 @@ export function initTaskList({
     let totalMainAndConflictVisible = 0;
     /** @type {Array<{ sectionIndex: number, taskIndex: number, task: ReturnType<typeof store.getState>["selectedDocument"]["sections"][0]["tasks"][0] }>} */
     const futureEntries = [];
+    const firstMainSectionIndex = documentModel.sections.findIndex((s) => s.type === "main");
+    const newestMainTaskIndex =
+      firstMainSectionIndex >= 0
+        ? documentModel.sections[firstMainSectionIndex].tasks.length - 1
+        : -1;
+    /** @type {HTMLElement | null} */
+    let newestMainTaskCardEl = null;
+    let newestMainTaskIsFuture = false;
+    /** @type {HTMLElement | null} */
+    let futureDetailsEl = null;
 
     documentModel.sections.forEach((section, sectionIndex) => {
       const visibleEntries = [];
       section.tasks.forEach((task, taskIndex) => {
         if (section.type === "main" && isFutureTask(task, today, state.lookaheadDays)) {
+          if (sectionIndex === firstMainSectionIndex && taskIndex === newestMainTaskIndex) {
+            newestMainTaskIsFuture = true;
+          }
           futureEntries.push({ sectionIndex, taskIndex, task });
         } else {
           visibleEntries.push({ taskIndex, task });
@@ -1236,19 +1290,21 @@ export function initTaskList({
 
         visibleEntries.forEach((entry, displayIndex) => {
           totalMainAndConflictVisible += 1;
-          sectionListEl.appendChild(
-            buildTaskCard({
-              selectedGroup,
-              sectionIndex,
-              entry,
-              displayIndex,
-              entries: visibleEntries,
-              today,
-              allGroups: state.groups,
-              dragScopeKey: `task:${selectedGroup.id}:${sectionIndex}:active`,
-              generation,
-            }),
-          );
+          const cardEl = buildTaskCard({
+            selectedGroup,
+            sectionIndex,
+            entry,
+            displayIndex,
+            entries: visibleEntries,
+            today,
+            allGroups: state.groups,
+            dragScopeKey: `task:${selectedGroup.id}:${sectionIndex}:active`,
+            generation,
+          });
+          if (sectionIndex === firstMainSectionIndex && entry.taskIndex === newestMainTaskIndex) {
+            newestMainTaskCardEl = cardEl;
+          }
+          sectionListEl.appendChild(cardEl);
         });
 
         fragment.appendChild(sectionListEl);
@@ -1258,7 +1314,7 @@ export function initTaskList({
     if (totalMainAndConflictVisible === 0 && futureEntries.length === 0) {
       const emptyEl = doc.createElement("p");
       emptyEl.className = "empty-hint";
-      emptyEl.textContent = "タスクはまだありません。上の入力欄から追加してください。";
+      emptyEl.textContent = "タスクはまだありません。下の入力欄から追加してください。";
       fragment.appendChild(emptyEl);
     } else if (totalMainAndConflictVisible === 0 && futureEntries.length > 0) {
       const emptyEl = doc.createElement("p");
@@ -1306,6 +1362,7 @@ export function initTaskList({
       });
 
       detailsEl.appendChild(futureBodyEl);
+      futureDetailsEl = detailsEl;
       fragment.appendChild(detailsEl);
     }
 
@@ -1340,6 +1397,22 @@ export function initTaskList({
     }
 
     taskListRegionEl.replaceChildren(fragment);
+
+    if (pendingAddedReveal) {
+      const reveal = pendingAddedReveal;
+      pendingAddedReveal = null;
+      if (reveal.groupId === selectedGroup.id) {
+        if (newestMainTaskCardEl) {
+          newestMainTaskCardEl.classList.add("is-just-added");
+          newestMainTaskCardEl.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+        } else if (newestMainTaskIsFuture) {
+          futureDetailsEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+          showToast?.(`「${reveal.title}」を「今後の予定」へ追加しました`, {
+            durationMs: 3500,
+          });
+        }
+      }
+    }
   }
 
   return { render };

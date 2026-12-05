@@ -105,6 +105,8 @@
           </div>
         </section>
 
+        <section id="task-list-region" class="task-list-region" aria-label="タスク一覧"></section>
+
         <form id="add-task-form" class="add-task-form" aria-label="タスクを追加">
           <input
             id="new-task-title"
@@ -114,16 +116,23 @@
             autocomplete="off"
             required
           >
+          <button
+            id="new-task-due-toggle"
+            class="icon-btn mobile-only task-due-toggle-btn"
+            type="button"
+            aria-label="期限日を設定"
+            aria-expanded="false"
+            aria-controls="new-task-due"
+            title="期限日を設定"
+          >📅</button>
           <input
             id="new-task-due"
             class="text-input task-due-input"
             type="date"
             aria-label="期限日"
           >
-          <button class="text-btn primary-btn" type="submit">追加</button>
+          <button class="text-btn primary-btn task-add-submit-btn" type="submit">追加</button>
         </form>
-
-        <section id="task-list-region" class="task-list-region" aria-label="タスク一覧"></section>
         <input
           id="task-image-input"
           type="file"
